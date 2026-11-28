@@ -1,0 +1,5 @@
+requests>=2.31
+beautifulsoup4>=4.12
+google-api-python-client>=2.120
+google-auth>=2.30
+tzdata>=2024.1
