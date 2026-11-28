@@ -1,0 +1,53 @@
+name: ثبت ساعتی قیمت‌ها
+
+# هر ساعت از ۸:۰۰ صبح تا ۲۲:۰۰ به وقت تهران.
+# تهران UTC+3:30 است، پس ۴:۳۰ تا ۱۸:۳۰ گرینویچ می‌شود.
+on:
+  schedule:
+    - cron: "30 4-18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hourly-price-log
+  cancel-in-progress: false
+
+jobs:
+  log-prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      GOOGLE_DOC_ID: 16hfxRFIG4mJvYZExYvjqV-hnhn1ybcbJZK5V0NKoJpk
+      TZ: Asia/Tehran
+
+    steps:
+      - name: دریافت مخزن
+        uses: actions/checkout@v4
+
+      - name: نصب پایتون
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: نصب کتابخانه‌ها
+        run: pip install -r requirements.txt
+
+      - name: خواندن قیمت‌ها و نوشتن در سند گوگل
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: python fetch_prices.py
+
+      - name: ذخیرهٔ آرشیو در مخزن
+        run: |
+          git config user.name "price-bot"
+          git config user.email "price-bot@users.noreply.github.com"
+          git add archive/prices.csv
+          if git diff --cached --quiet; then
+            echo "آرشیو تغییری نداشت."
+            exit 0
+          fi
+          git commit -m "قیمت‌ها $(TZ=Asia/Tehran date +'%Y-%m-%d %H:%M') تهران"
+          git push
