@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 15
 
     env:
-      GOOGLE_DOC_ID: https://docs.google.com/document/d/16hfxRFIG4mJvYZExYvjqV-hnhn1ybcbJZK5V0NKoJpk/edit?usp=sharing
+      GOOGLE_DOC_ID: 16hfxRFIG4mJvYZExYvjqV-hnhn1ybcbJZK5V0NKoJpk
 
     steps:
       - name: دریافت مخزن
