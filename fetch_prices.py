@@ -11,7 +11,6 @@
     python fetch_prices.py            # می‌خواند، در سند می‌نویسد و آرشیو می‌سازد
     python fetch_prices.py --dry-run  # فقط می‌خواند و بخش آماده را چاپ می‌کند
 """
-
 from __future__ import annotations
 
 import argparse
@@ -36,6 +35,9 @@ except Exception:  # noqa: BLE001 — بدون بستهٔ tzdata (ویندوز)
 
 UTC = timezone.utc
 
+# پستی که قدیمی‌تر از این باشد در سرتیتر «⚠ پست قدیمی» می‌گیرد
+STALE_AFTER = timedelta(hours=2)
+
 GOLD_CHANNEL = "se_pz"
 EUR_CHANNEL = "eurPrice"
 
@@ -57,7 +59,6 @@ DIGIT_MAP.update({ord(a): str(i) for i, a in enumerate(ARABIC_DIGITS)})
 
 
 # ---------------------------------------------------------------- helpers ---
-
 def to_ascii_digits(text: str) -> str:
     return text.translate(DIGIT_MAP)
 
@@ -117,7 +118,6 @@ def jalali_label(dt: datetime) -> str:
 
 
 # ------------------------------------------------------------------ fetch ---
-
 def _posts_from_html(html: str, channel: str) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
     posts: list[dict] = []
@@ -168,7 +168,6 @@ def _posts_from_rss(xml_text: str, channel: str) -> list[dict]:
 def fetch_posts(channel: str) -> list[dict]:
     """Newest first. Tries the public web preview, then the RSS bridge."""
     errors = []
-
     url = f"https://t.me/s/{channel}"
     try:
         r = requests.get(url, headers=HEADERS, timeout=30)
@@ -193,12 +192,10 @@ def fetch_posts(channel: str) -> list[dict]:
         except Exception as exc:  # noqa: BLE001
             errors.append(f"rss bridge: {exc}")
         time.sleep(5)
-
     raise RuntimeError(f"{channel}: " + " | ".join(errors))
 
 
 # ---------------------------------------------------------------- parsing ---
-
 def parse_gold_post(text: str) -> dict:
     flat = re.sub(r"\s+", " ", to_ascii_digits(text)).replace("\u200c", "")
     out: dict = {}
@@ -268,14 +265,28 @@ def has_prices(parsed: dict) -> bool:
 
 
 # ------------------------------------------------------------------ build ---
-
 def build_section(
     now_local: datetime, gold: dict, eur: str | None, source: dict, eur_note: str = ""
-) -> str:
-    clock = to_persian_digits(now_local.strftime("%H:%M"))
-    stamp = f"### {jalali_label(now_local)} — ساعت {clock}"
+) -> tuple[str, str, str]:
+    """متن ساده (بدون مارک‌داون) + آدرس و متن لینک منبع را برمی‌گرداند.
 
-    lines = [stamp, ""]
+    فرمت‌دهی واقعی (Heading و لینک) بعداً در append_to_doc اعمال می‌شود.
+    """
+    clock = to_persian_digits(now_local.strftime("%H:%M"))
+
+    when = source.get("when")
+    post_clock, stale = "", False
+    if when:
+        post_local = when.astimezone(TEHRAN)
+        post_clock = to_persian_digits(post_local.strftime("%H:%M"))
+        stale = (now_local - post_local) > STALE_AFTER
+
+    header = f"{jalali_label(now_local)} — ساعت {clock}"
+    if post_clock:
+        header += f" (پست ساعت {post_clock})"
+    if stale:
+        header += " ⚠ پست قدیمی"
+    lines = [header, ""]
 
     dollar = []
     if gold.get("buy"):
@@ -288,6 +299,7 @@ def build_section(
 
     lines.append(f"- طلای گرمی: {gold['gold_gram']} تومان" if gold.get("gold_gram") else "- طلای گرمی: —")
     lines.append(f"- آبشده نقدی: {gold['melted']} تومان" if gold.get("melted") else "- آبشده نقدی: —")
+
     if gold.get("coin"):
         label = f"{gold['coin_label']} " if gold.get("coin_label") else ""
         lines.append(f"- سکه: {label}{gold['coin']} تومان")
@@ -302,22 +314,23 @@ def build_section(
     lines.append("- " + " · ".join(market) if market else "- انس و نقره: —")
 
     lines.append(f"- تتر: {gold['usdt']} تومان" if gold.get("usdt") else "- تتر: —")
+
     if eur:
         lines.append(f"- یورو: {eur} تومان{eur_note}")
     else:
         lines.append("- یورو: در دسترس نبود")
 
-    if source.get("link"):
-        when = source.get("when")
-        clock = to_persian_digits(when.astimezone(TEHRAN).strftime("%H:%M")) if when else "—"
+    link = source.get("link", "")
+    link_text = ""
+    if link:
+        link_text = f"{GOLD_CHANNEL} — پست ساعت {post_clock or '—'}"
         lines.append("")
-        lines.append(f"منبع: [{GOLD_CHANNEL} — پست ساعت {clock}]({source['link']})")
+        lines.append(f"منبع: {link_text}")
 
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n", link, link_text
 
 
 # ------------------------------------------------------------------ store ---
-
 def google_service():
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
@@ -351,11 +364,10 @@ def doc_text(doc: dict) -> str:
     return "".join(chunks)
 
 
-def append_to_doc(section: str, header_line: str) -> str:
+def append_to_doc(section: str, header_line: str, link: str = "", link_text: str = "") -> str:
     service = google_service()
     if service is None:
         return "no-credentials"
-
     doc_id = os.environ.get("GOOGLE_DOC_ID", "").strip()
     if not doc_id:
         raise RuntimeError("GOOGLE_DOC_ID تنظیم نشده است.")
@@ -365,9 +377,55 @@ def append_to_doc(section: str, header_line: str) -> str:
         return "already-there"
 
     end_index = doc["body"]["content"][-1]["endIndex"] - 1
+    text = "\n" + section
+    start = end_index + 1                      # اولین کاراکتر بخش (بعد از \n ابتدایی)
+    end = end_index + len(text)
+    head_end = start + len(header_line) + 1    # شامل \n پایان سرتیتر
+
+    requests_ = [
+        {"insertText": {"location": {"index": end_index}, "text": text}},
+        # پاک‌کردن استایل ارثی از بخش قبلی
+        {
+            "updateParagraphStyle": {
+                "range": {"startIndex": start, "endIndex": end},
+                "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"},
+                "fields": "namedStyleType",
+            }
+        },
+        {
+            "updateTextStyle": {
+                "range": {"startIndex": start, "endIndex": end},
+                "textStyle": {},
+                "fields": "bold,link",
+            }
+        },
+        # سرتیتر واقعی
+        {
+            "updateParagraphStyle": {
+                "range": {"startIndex": start, "endIndex": head_end},
+                "paragraphStyle": {"namedStyleType": "HEADING_3"},
+                "fields": "namedStyleType",
+            }
+        },
+    ]
+
+    idx = text.find(link_text) if (link and link_text) else -1
+    if idx >= 0:
+        requests_.append(
+            {
+                "updateTextStyle": {
+                    "range": {
+                        "startIndex": end_index + idx,
+                        "endIndex": end_index + idx + len(link_text),
+                    },
+                    "textStyle": {"link": {"url": link}},
+                    "fields": "link",
+                }
+            }
+        )
+
     service.documents().batchUpdate(
-        documentId=doc_id,
-        body={"requests": [{"insertText": {"location": {"index": end_index}, "text": "\n" + section}}]},
+        documentId=doc_id, body={"requests": requests_}
     ).execute()
     return "written"
 
@@ -387,7 +445,6 @@ def save_archive(row: dict) -> None:
 
 
 # ------------------------------------------------------------------- main ---
-
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="فقط چاپ کن، جایی ننویس")
@@ -420,15 +477,13 @@ def main() -> int:
             eur_error = "پست یورو خالی بود"
     except Exception as exc:  # noqa: BLE001
         eur_error = str(exc)
-
     if eur is None:
         eur = euro_from_tgju()
         if eur:
             eur_note = " (منبع جایگزین: tgju)"
 
-    section = build_section(now_local, gold_prices, eur, gold_source, eur_note)
+    section, link, link_text = build_section(now_local, gold_prices, eur, gold_source, eur_note)
     header_line = section.splitlines()[0]
-
     print(section)
     if eur_error:
         print(f"::warning::یورو خوانده نشد: {eur_error}")
@@ -437,7 +492,7 @@ def main() -> int:
         return 0
 
     try:
-        status = append_to_doc(section, header_line)
+        status = append_to_doc(section, header_line, link, link_text)
     except Exception as exc:  # noqa: BLE001
         print(f"::error::نوشتن در سند گوگل انجام نشد: {exc}")
         status = "failed"
@@ -485,7 +540,6 @@ def main() -> int:
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as fh:
             fh.write(summary + "\n" + section + "\n")
-
     return 0
 
 
