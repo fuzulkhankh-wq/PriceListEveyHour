@@ -364,6 +364,25 @@ def doc_text(doc: dict) -> str:
     return "".join(chunks)
 
 
+def same_hour_already_in_doc(existing_text: str, header_line: str) -> bool:
+    """اگر همان تاریخ و همان ساعت قبلاً ثبت شده باشد، اجرای دوباره را متوقف می‌کند."""
+    normalized_existing = to_ascii_digits(existing_text)
+    normalized_header = to_ascii_digits(header_line)
+    match = re.match(
+        r"^(\\d{4}/\\d{2}/\\d{2})\\s+—\\s+ساعت\\s+(\\d{2}):",
+        normalized_header,
+    )
+    if not match:
+        return header_line in existing_text
+
+    date_part, hour_part = match.groups()
+    pattern = (
+        rf"^{re.escape(date_part)}\\s+—\\s+ساعت\\s+"
+        rf"{re.escape(hour_part)}:"
+    )
+    return re.search(pattern, normalized_existing, flags=re.MULTILINE) is not None
+
+
 def append_to_doc(section: str, header_line: str, link: str = "", link_text: str = "") -> str:
     service = google_service()
     if service is None:
@@ -373,7 +392,7 @@ def append_to_doc(section: str, header_line: str, link: str = "", link_text: str
         raise RuntimeError("GOOGLE_DOC_ID تنظیم نشده است.")
 
     doc = service.documents().get(documentId=doc_id).execute()
-    if header_line in doc_text(doc):
+    if same_hour_already_in_doc(doc_text(doc), header_line):
         return "already-there"
 
     end_index = doc["body"]["content"][-1]["endIndex"] - 1
