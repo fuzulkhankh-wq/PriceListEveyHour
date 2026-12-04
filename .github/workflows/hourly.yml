@@ -3,9 +3,7 @@ name: ثبت ساعتی قیمت‌ها
 # هر ساعت از ۸:۰۰ صبح تا ۲۲:۰۰ به وقت تهران.
 # تهران UTC+3:30 است، پس ۴:۳۰ تا ۱۸:۳۰ گرینویچ می‌شود.
 on:
-  schedule:
-    - cron: "30 4-18 * * *"
-  workflow_dispatch:
+   workflow_dispatch:
 
 permissions:
   contents: write
