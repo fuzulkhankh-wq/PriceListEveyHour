@@ -369,7 +369,7 @@ def same_hour_already_in_doc(existing_text: str, header_line: str) -> bool:
     normalized_existing = to_ascii_digits(existing_text)
     normalized_header = to_ascii_digits(header_line)
     match = re.match(
-        r"^(\\d{4}/\\d{2}/\\d{2})\\s+—\\s+ساعت\\s+(\\d{2}):",
+        r"^(\d{4}/\d{2}/\d{2})\s+—\s+ساعت\s+(\d{2}):",
         normalized_header,
     )
     if not match:
@@ -377,7 +377,7 @@ def same_hour_already_in_doc(existing_text: str, header_line: str) -> bool:
 
     date_part, hour_part = match.groups()
     pattern = (
-        rf"^{re.escape(date_part)}\\s+—\\s+ساعت\\s+"
+        rf"^{re.escape(date_part)}\s+—\s+ساعت\s+"
         rf"{re.escape(hour_part)}:"
     )
     return re.search(pattern, normalized_existing, flags=re.MULTILINE) is not None
