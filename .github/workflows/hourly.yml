@@ -37,14 +37,3 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python fetch_prices.py
 
-      - name: ذخیرهٔ آرشیو در مخزن
-        run: |
-          git config user.name "price-bot"
-          git config user.email "price-bot@users.noreply.github.com"
-          git add archive/prices.csv
-          if git diff --cached --quiet; then
-            echo "آرشیو تغییری نداشت."
-            exit 0
-          fi
-          git commit -m "قیمت‌ها $(TZ=Asia/Tehran date +'%Y-%m-%d %H:%M') تهران"
-          git push
